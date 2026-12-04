@@ -2,7 +2,7 @@
 
 Prometheus scrape endpoint: a node's moods, severities and counted figures
 at `/metrics`, in the text exposition format 0.0.4. A technology of
-[xmip-core-observe](https://github.com/IlleNilsson/xmip-core-observe).
+[xmip-core-observe](https://github.com/xmip-io/xmip-core-observe).
 
 ## What is exposed
 
@@ -60,7 +60,7 @@ every count, is 8,000 samples and 565 kB.
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`. The tests read every scrape with a reader that
+`xmip-io/.github@v1`. The tests read every scrape with a reader that
 holds the exposition format's rules — names, label escapes, one `TYPE` and
 one `HELP` per family before its samples, a family's samples together, no
 sample twice — and scrape the endpoint over HTTP/1.1 and HTTP/2.
