@@ -245,12 +245,13 @@ mod tests {
         let answer =
             net::http2::exchange(stream, "http", Box::new(|| 0), &request).expect("answered");
         assert_eq!(answer.status, 200);
+        // The one scope's mood and severity, and a count of every kind.
         assert_eq!(
             read(answer.text().expect("text"))
                 .expect("read")
                 .samples
                 .len(),
-            8
+            2 + observe::Counted::ALL.len()
         );
     }
 
