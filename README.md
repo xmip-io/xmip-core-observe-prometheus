@@ -3,18 +3,22 @@
 Prometheus scrape endpoint: a node's moods, severities and counted figures
 at `/metrics`, in the text exposition format 0.0.4. A technology of
 [xmip-core-observe](https://github.com/xmip-io/xmip-core-observe).
+`xmip-service` links no exporter yet, so no node serves it (open problem
+25).
 
 ## What is exposed
 
 What is exposed is observe's: the snapshot, and the figures
-`observe::FIGURES` names in it — the same the OTLP exporter sends — read
+`observe::FIGURES` names in it — the same the OpenTelemetry Protocol (OTLP)
+exporter sends — read
 once per scrape with `observe::Reading`. This crate names no figure of its
 own.
 
 `exposition::write` writes one family per figure with points, named by the
 figure's segments joined by underscores: `xmip_health`,
 `xmip_health_severity`, `xmip_streams`, `xmip_messages`, `xmip_journeys`,
-`xmip_bytes`, `xmip_retrying`, `xmip_failed`. Each has its `# HELP` and
+`xmip_bytes`, `xmip_retrying`, `xmip_failed`, and the pressure figures,
+`xmip_threads` to `xmip_room_bytes`. Each has its `# HELP` and
 `# TYPE`, then a sample per scope labeled `scope`, and a mood's `mood`. A
 mood's value is its rank, `fine` 0 to `holding` 6. No timestamps: a scrape
 is of now.
@@ -46,7 +50,7 @@ another method 405. HTTPS is not served yet.
 ## Cost
 
 Measured in release, `cargo test --release -- --ignored --nocapture cost`,
-on AlmaLinux 10 under WSL, the fastest of 200 runs while the machine was
+on AlmaLinux 10 under the Windows Subsystem for Linux, the fastest of 200 runs while the machine was
 otherwise quiet (under the estate's own builds every figure doubled or
 trebled): a snapshot of a thousand Receive Locations, each with a mood and
 every count, is 8,000 samples and 565 kB.
