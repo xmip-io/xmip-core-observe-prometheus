@@ -82,7 +82,9 @@ impl Scrape {
             .unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
     }
 
-    /// How many scrapes were answered.
+    /// How many scrapes were answered, each counted as its answer is made
+    /// and before it is written, so a scraper that has read its answer is
+    /// already among them.
     #[must_use]
     pub fn scrapes(&self) -> u64 {
         self.held.scrapes.load(Ordering::Relaxed)
@@ -146,20 +148,20 @@ fn serve(listener: &TcpListener, held: &Held, (timeout, clock): (Duration, &Arc<
             continue;
         }
         // The snapshot is taken once the request is read, so a scrape is
-        // of the last change before it. A scraper that breaks its
-        // connection has only itself to blame; the endpoint goes on.
-        if transport_http::server::answer_on(stream, Arc::clone(clock), |request| {
+        // of the last change before it, and the scrape is counted as its
+        // answer is made: counted after the write, a scraper that had read
+        // its answer could still find itself uncounted. A scraper that
+        // breaks its connection has only itself to blame; the endpoint
+        // goes on.
+        let _ = transport_http::server::answer_on(stream, Arc::clone(clock), |request| {
             let snapshot = held
                 .snapshot
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
-            ((), answer(request, snapshot.as_deref()))
-        })
-        .is_ok()
-        {
             held.scrapes.fetch_add(1, Ordering::Relaxed);
-        }
+            ((), answer(request, snapshot.as_deref()))
+        });
     }
 }
 
