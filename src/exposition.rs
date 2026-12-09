@@ -14,7 +14,7 @@
 //! a gauge too — read as it stands, not through `rate()`. No name carries
 //! `_total`, which the conventions keep for counters.
 
-use std::fmt::Write as _;
+use std::fmt::NumBuffer;
 
 use observe::{FIGURES, Figure, Health, Point, Reading, Snapshot};
 
@@ -25,6 +25,7 @@ pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 pub fn write(out: &mut String, snapshot: &Snapshot) {
     let reading = Reading::of(snapshot);
     let labels = Labels::of(&reading);
+    let mut digits = NumBuffer::new();
     for figure in &FIGURES {
         let points = reading.points(figure);
         if points.len() == 0 {
@@ -45,8 +46,9 @@ pub fn write(out: &mut String, snapshot: &Snapshot) {
             if let Some(mood) = point.mood {
                 out.push_str(labels.mood(mood));
             }
-            // Writing to a String does not fail.
-            let _ = writeln!(out, "}} {}", point.value);
+            out.push_str("} ");
+            out.push_str(point.value.format_into(&mut digits));
+            out.push('\n');
         }
     }
 }
@@ -187,16 +189,19 @@ pub(crate) mod tests {
             [
                 "xmip_bytes",
                 "xmip_failed",
+                "xmip_growth_bytes_per_hour",
                 "xmip_health",
                 "xmip_health_severity",
                 "xmip_held_bytes",
                 "xmip_held_bytes_most",
                 "xmip_journeys",
+                "xmip_latency_us",
                 "xmip_messages",
                 "xmip_places",
                 "xmip_places_most",
                 "xmip_retrying",
                 "xmip_room_bytes",
+                "xmip_stored_bytes",
                 "xmip_streams",
                 "xmip_sync_us",
                 "xmip_threads",
@@ -206,8 +211,12 @@ pub(crate) mod tests {
             ]
         );
         assert!(read.types.values().all(|kind| kind == "gauge"));
-        assert_eq!(read.help.len(), 18, "every family says what it is");
-        assert_eq!(read.samples.len(), 54);
+        assert_eq!(
+            read.help.len(),
+            FIGURES.len(),
+            "every family says what it is"
+        );
+        assert_eq!(read.samples.len(), 3 * FIGURES.len());
 
         let stressed = &read.samples[0];
         assert_eq!(stressed.name, "xmip_health");
