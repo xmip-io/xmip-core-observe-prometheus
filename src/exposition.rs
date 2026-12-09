@@ -139,7 +139,7 @@ pub(crate) mod tests {
 
     /// The `index`th Receive Location, beneath [`node`].
     pub(crate) fn scope(index: usize) -> String {
-        format!("{}/receive/location-{index:04}", node())
+        format!("{}/ReceiveLocation/location-{index:04}", node())
     }
 
     /// `scopes` Receive Locations, each with a mood and a count of every
@@ -234,7 +234,7 @@ pub(crate) mod tests {
     #[test]
     fn a_scope_that_needs_escaping_reads_back_as_itself() {
         let mut snapshot = Snapshot::new();
-        let awkward = format!("{}/receive/a\"b\\c\nd", node());
+        let awkward = format!("{}/ReceiveLocation/a\"b\\c\nd", node());
         snapshot.record_health(HealthRecord {
             scope: awkward.clone(),
             health: Health::Done,
