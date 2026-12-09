@@ -187,16 +187,19 @@ pub(crate) mod tests {
             [
                 "xmip_bytes",
                 "xmip_failed",
+                "xmip_growth_bytes_per_hour",
                 "xmip_health",
                 "xmip_health_severity",
                 "xmip_held_bytes",
                 "xmip_held_bytes_most",
                 "xmip_journeys",
+                "xmip_latency_us",
                 "xmip_messages",
                 "xmip_places",
                 "xmip_places_most",
                 "xmip_retrying",
                 "xmip_room_bytes",
+                "xmip_stored_bytes",
                 "xmip_streams",
                 "xmip_sync_us",
                 "xmip_threads",
@@ -206,8 +209,8 @@ pub(crate) mod tests {
             ]
         );
         assert!(read.types.values().all(|kind| kind == "gauge"));
-        assert_eq!(read.help.len(), 18, "every family says what it is");
-        assert_eq!(read.samples.len(), 54);
+        assert_eq!(read.help.len(), 21, "every family says what it is");
+        assert_eq!(read.samples.len(), 63);
 
         let stressed = &read.samples[0];
         assert_eq!(stressed.name, "xmip_health");
