@@ -13,18 +13,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// One sample as read: its name, its labels in order, its value.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Sample {
-    pub name: String,
-    pub labels: Vec<(String, String)>,
-    pub value: f64,
+pub(crate) struct Sample {
+    pub(crate) name: String,
+    pub(crate) labels: Vec<(String, String)>,
+    pub(crate) value: f64,
 }
 
 /// What a scrape reads: each family's type and help, and the samples.
 #[derive(Debug, Default)]
-pub struct Read {
-    pub types: BTreeMap<String, String>,
-    pub help: BTreeMap<String, String>,
-    pub samples: Vec<Sample>,
+pub(crate) struct Read {
+    pub(crate) types: BTreeMap<String, String>,
+    pub(crate) help: BTreeMap<String, String>,
+    pub(crate) samples: Vec<Sample>,
 }
 
 fn is_name(text: &str, colons: bool) -> bool {
@@ -36,7 +36,7 @@ fn is_name(text: &str, colons: bool) -> bool {
 }
 
 /// Read `text`, or say which line breaks which rule.
-pub fn read(text: &str) -> Result<Read, String> {
+pub(crate) fn read(text: &str) -> Result<Read, String> {
     if !text.is_empty() && !text.ends_with('\n') {
         return Err("the text does not end in a line feed".into());
     }
@@ -115,12 +115,12 @@ fn sample(line: &str) -> Result<Sample, String> {
         "NaN" => f64::NAN,
         number => number
             .parse()
-            .map_err(|_| format!("'{number}' is not a value"))?,
+            .map_err(|error| format!("'{number}' is not a value: {error}"))?,
     };
     if let Some(timestamp) = parts.next() {
         timestamp
             .parse::<i64>()
-            .map_err(|_| format!("'{timestamp}' is not a timestamp"))?;
+            .map_err(|error| format!("'{timestamp}' is not a timestamp: {error}"))?;
     }
     if parts.next().is_some() {
         return Err("more after the timestamp".into());

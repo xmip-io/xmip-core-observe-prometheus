@@ -26,7 +26,7 @@ use crate::exposition::{CONTENT_TYPE, write};
 pub const METRICS_PATH: &str = "/metrics";
 
 /// What the node and the endpoint share.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Held {
     snapshot: Mutex<Option<Arc<Snapshot>>>,
     closing: AtomicBool,
@@ -34,6 +34,7 @@ struct Held {
 }
 
 /// A scrape endpoint listening on one address.
+#[derive(Debug)]
 pub struct Scrape {
     held: Arc<Held>,
     address: SocketAddr,
@@ -75,11 +76,15 @@ impl Scrape {
 
     /// Hold `snapshot` for the next scrape, in place of the last.
     pub fn offer(&self, snapshot: Arc<Snapshot>) {
-        *self
+        let replaced = self
             .held
             .snapshot
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(snapshot);
+        // The last handle to the replaced snapshot frees it here, outside
+        // the lock a scrape takes.
+        drop(replaced);
     }
 
     /// How many scrapes were answered, each counted as its answer is made
@@ -91,15 +96,20 @@ impl Scrape {
     }
 
     /// Stop listening once the scrape in hand is answered.
-    pub fn close(mut self) {
-        self.stop();
+    ///
+    /// # Errors
+    /// Where the endpoint's thread panicked: its panic, for the closer to
+    /// say, never dropped unread.
+    pub fn close(mut self) -> std::thread::Result<()> {
+        self.signal_closing();
+        self.server.take().map_or(Ok(()), JoinHandle::join)
     }
 
-    fn stop(&mut self) {
-        let Some(server) = self.server.take() else {
+    /// Tell the endpoint to stop, and wake it where it waits for a scraper.
+    fn signal_closing(&self) {
+        if self.held.closing.swap(true, Ordering::Relaxed) {
             return;
-        };
-        self.held.closing.store(true, Ordering::Relaxed);
+        }
         // The server waits in accept; a connection of its own wakes it to
         // see it is closing. Bound to every address, it is reached on the
         // loopback of the same family.
@@ -116,14 +126,15 @@ impl Scrape {
             &wake.to_string(),
             Some(Duration::from_secs(1)),
         ));
-        // The server's own panic is not the closer's to raise again.
-        let _ = server.join();
     }
 }
 
 impl Drop for Scrape {
+    /// Tell the endpoint to stop, without waiting on it: the wake is a
+    /// connection to its own listener on loopback, which the system takes
+    /// at once. [`Scrape::close`] waits.
     fn drop(&mut self) {
-        self.stop();
+        self.signal_closing();
     }
 }
 
@@ -153,6 +164,10 @@ fn serve(listener: &TcpListener, held: &Held, (timeout, clock): (Duration, &Arc<
         // its answer could still find itself uncounted. A scraper that
         // breaks its connection has only itself to blame; the endpoint
         // goes on.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a broken scrape is the scraper's to see; the endpoint goes on"
+        )]
         let _ = transport_http::server::answer_on(stream, Arc::clone(clock), |request| {
             let snapshot = held
                 .snapshot
@@ -229,7 +244,7 @@ mod tests {
         let second = scrape(endpoint.address(), METRICS_PATH);
         assert!((mood(&second) - 5.0).abs() < f64::EPSILON, "done, at once");
         assert_eq!(endpoint.scrapes(), 3);
-        endpoint.close();
+        endpoint.close().expect("the endpoint should not panic");
     }
 
     #[test]
