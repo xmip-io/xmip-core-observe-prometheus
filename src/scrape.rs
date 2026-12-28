@@ -10,12 +10,12 @@
 //! preface (`transport-http`'s `server::answer_on`); each connection is one
 //! scrape.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
+use net::accepting;
 use net::http::{Request, Response};
 use observe::Snapshot;
 use xcore::Clock;
@@ -24,6 +24,9 @@ use crate::exposition::{CONTENT_TYPE, write};
 
 /// The path a Prometheus server scrapes by convention.
 pub const METRICS_PATH: &str = "/metrics";
+
+/// How long the connection that wakes the endpoint to close may take.
+const WAKE: Duration = Duration::from_secs(1);
 
 /// What the node and the endpoint share.
 #[derive(Debug, Default)]
@@ -37,8 +40,8 @@ struct Held {
 #[derive(Debug)]
 pub struct Scrape {
     held: Arc<Held>,
-    address: SocketAddr,
-    server: Option<JoinHandle<()>>,
+    shuts: accepting::Shuts,
+    server: Option<accepting::Accepting<()>>,
 }
 
 impl Scrape {
@@ -52,18 +55,17 @@ impl Scrape {
     /// Where the address could not be bound or the thread started.
     pub fn start(bind: &str, timeout: Duration, clock: Arc<dyn Clock>) -> Result<Self, String> {
         let (listener, _) = transport::socket::bind_tcp(bind).map_err(|failure| failure.message)?;
-        let address = listener
-            .local_addr()
+        let (door, shuts) = accepting::Door::of(listener)
             .map_err(|failure| format!("reading the bound address: {failure}"))?;
         let held = Arc::new(Held::default());
         let shared = Arc::clone(&held);
-        let server = std::thread::Builder::new()
-            .name("xmip-observe-prometheus".to_string())
-            .spawn(move || serve(&listener, &shared, (timeout, &clock)))
-            .map_err(|failure| format!("starting the scrape endpoint: {failure}"))?;
+        let server = accepting::started("xmip-observe-prometheus", move || {
+            serve(&door, &shared, (timeout, &clock));
+        })
+        .map_err(|failure| format!("starting the scrape endpoint: {failure}"))?;
         Ok(Self {
             held,
-            address,
+            shuts,
             server: Some(server),
         })
     }
@@ -71,7 +73,7 @@ impl Scrape {
     /// The address the endpoint listens on: the port `127.0.0.1:0` became.
     #[must_use]
     pub const fn address(&self) -> SocketAddr {
-        self.address
+        self.shuts.address()
     }
 
     /// Hold `snapshot` for the next scrape, in place of the last.
@@ -101,83 +103,64 @@ impl Scrape {
     /// Where the endpoint's thread panicked: its panic, for the closer to
     /// say, never dropped unread.
     pub fn close(mut self) -> std::thread::Result<()> {
-        self.signal_closing();
-        self.server.take().map_or(Ok(()), JoinHandle::join)
-    }
-
-    /// Tell the endpoint to stop, and wake it where it waits for a scraper.
-    fn signal_closing(&self) {
-        if self.held.closing.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        // The server waits in accept; a connection of its own wakes it to
-        // see it is closing. Bound to every address, it is reached on the
-        // loopback of the same family.
-        let wake = match self.address.ip() {
-            IpAddr::V4(ip) if ip.is_unspecified() => {
-                SocketAddr::new(Ipv4Addr::LOCALHOST.into(), self.address.port())
-            }
-            IpAddr::V6(ip) if ip.is_unspecified() => {
-                SocketAddr::new(Ipv6Addr::LOCALHOST.into(), self.address.port())
-            }
-            _ => self.address,
-        };
-        drop(transport::socket::connect_tcp(
-            &wake.to_string(),
-            Some(Duration::from_secs(1)),
-        ));
+        self.held.closing.store(true, Ordering::SeqCst);
+        self.server.take().map_or(Ok(()), |server| {
+            accepting::woken(server, WAKE, || self.shuts.shut(WAKE))
+        })
     }
 }
 
 impl Drop for Scrape {
-    /// Tell the endpoint to stop, without waiting on it: the wake is a
-    /// connection to its own listener on loopback, which the system takes
-    /// at once. [`Scrape::close`] waits.
+    /// Tell the endpoint to stop, without waiting on it: its door is shut
+    /// (`net::accepting::Shuts`). [`Scrape::close`] waits.
     fn drop(&mut self) {
-        self.signal_closing();
+        // Closed already, it was joined; else it finds its door shut, or
+        // that it is closing at its next scraper.
+        if self.server.is_some() {
+            self.held.closing.store(true, Ordering::SeqCst);
+            let _heard: bool = self.shuts.shut(WAKE);
+        }
     }
 }
 
-/// Answer scrapes until closing, an HTTP/2 scraper's frames in a span
-/// counted on `clock`.
-fn serve(listener: &TcpListener, held: &Held, (timeout, clock): (Duration, &Arc<dyn Clock>)) {
-    loop {
+/// Answer scrapes until closing, each connection taken as every listener
+/// of Xmip's takes one (`net::accepting`), an HTTP/2 scraper's frames in a
+/// span counted on `clock`.
+fn serve(door: &accepting::Door, held: &Held, (timeout, clock): (Duration, &Arc<dyn Clock>)) {
+    accepting::each(
         // bounded: a scrape endpoint waits for its scraper as long as it runs; closing wakes it
-        let accepted = listener.accept();
-        if held.closing.load(Ordering::Relaxed) {
-            return;
-        }
-        let Ok((stream, _)) = accepted else {
-            // Out of descriptors, most likely: give what holds them a
-            // moment rather than spinning on the refusal.
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        };
-        if stream.set_read_timeout(Some(timeout)).is_err()
-            || stream.set_write_timeout(Some(timeout)).is_err()
-        {
-            continue;
-        }
-        // The snapshot is taken once the request is read, so a scrape is
-        // of the last change before it, and the scrape is counted as its
-        // answer is made: counted after the write, a scraper that had read
-        // its answer could still find itself uncounted. A scraper that
-        // breaks its connection has only itself to blame; the endpoint
-        // goes on.
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "a broken scrape is the scraper's to see; the endpoint goes on"
-        )]
-        let _ = transport_http::server::answer_on(stream, Arc::clone(clock), |request| {
-            let snapshot = held
-                .snapshot
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            held.scrapes.fetch_add(1, Ordering::Relaxed);
-            ((), answer(request, snapshot.as_deref()))
-        });
+        || door.accept(),
+        || held.closing.load(Ordering::SeqCst),
+        |(stream, _)| scraped(stream, held, (timeout, clock)),
+    );
+}
+
+/// One scrape answered on `stream`, its reads and writes bounded by
+/// `timeout`.
+fn scraped(stream: TcpStream, held: &Held, (timeout, clock): (Duration, &Arc<dyn Clock>)) {
+    if stream.set_read_timeout(Some(timeout)).is_err()
+        || stream.set_write_timeout(Some(timeout)).is_err()
+    {
+        return;
     }
+    // The snapshot is taken once the request is read, so a scrape is of
+    // the last change before it, and the scrape is counted as its answer
+    // is made: counted after the write, a scraper that had read its answer
+    // could still find itself uncounted. A scraper that breaks its
+    // connection has only itself to blame; the endpoint goes on.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a broken scrape is the scraper's to see; the endpoint goes on"
+    )]
+    let _ = transport_http::server::answer_on(stream, Arc::clone(clock), |request| {
+        let snapshot = held
+            .snapshot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        held.scrapes.fetch_add(1, Ordering::Relaxed);
+        ((), answer(request, snapshot.as_deref()))
+    });
 }
 
 /// What a request to the endpoint is answered with.

@@ -16,10 +16,10 @@ path = "src/lib.rs"
 # observe's; this crate writes them as the exposition format and names none
 # of its own.
 observe = { workspace = true }
-# The request a scraper sends and the answer it gets (`net::http`).
+# The request a scraper sends and the answer it gets (`net::http`), and how
+# a listener takes its connections and is woken to stop (`net::accepting`).
 net = { workspace = true }
-# Binding the endpoint, and the one bounded connect that wakes it to close
-# (`transport::socket`).
+# Binding the endpoint (`transport::socket`).
 transport = { workspace = true }
 # Taking a scrape off a connection in the version it opens with: HTTP/1.1,
 # or HTTP/2 by prior knowledge (`server::answer_on`). Not a second server.
