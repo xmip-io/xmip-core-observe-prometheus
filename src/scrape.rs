@@ -175,7 +175,7 @@ fn answer(request: &Request, snapshot: Option<&Snapshot>) -> Response {
     if let Some(snapshot) = snapshot {
         write(&mut text, snapshot);
     }
-    let mut response = Response::new(200).header("Content-Type", CONTENT_TYPE);
+    let mut response = Response::new(200).header(codec::header::CONTENT_TYPE, CONTENT_TYPE);
     response.body = text.into_bytes();
     response
 }
@@ -213,7 +213,10 @@ mod tests {
         let mut changing = snapshot(2);
         endpoint.offer(Arc::new(changing.clone()));
         let first = scrape(endpoint.address(), METRICS_PATH);
-        assert_eq!(first.header_value("content-type"), Some(CONTENT_TYPE));
+        assert_eq!(
+            first.header_value(codec::header::CONTENT_TYPE),
+            Some(CONTENT_TYPE)
+        );
         assert!((mood(&first) - 3.0).abs() < f64::EPSILON, "stressed");
 
         changing.record_health(HealthRecord {
@@ -241,7 +244,7 @@ mod tests {
         assert_eq!(posted.expect("answered").status, 405);
 
         let stream = TcpStream::connect(endpoint.address()).expect("connect");
-        let request = Request::new("GET", METRICS_PATH).header("Host", "localhost");
+        let request = Request::new("GET", METRICS_PATH).header(codec::header::HOST, "localhost");
         let answer =
             net::http2::exchange(stream, "http", Box::new(|| 0), &request).expect("answered");
         assert_eq!(answer.status, 200);
